@@ -12,12 +12,29 @@ app.use(cors({ origin: "*" }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+const HistoryManager = require('./historyManager');
+
 const server = createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
 
 const ai = setupAI();
-const manager = new SessionManager(io, ai);
+const history = new HistoryManager(io);
+const manager = new SessionManager(io, ai, history);
 let isAIEnabled = true;
+
+
+// Background check for inactivity
+setInterval(() => {
+    history.checkInactivity(async (sessionId, text) => {
+        const msg = history.addMessage(sessionId, {
+            text: text,
+            sender: 'admin',
+            timestamp: Date.now()
+        });
+        io.to(sessionId).emit('receive_message', msg);
+    });
+}, 30000); // Check every 30 seconds
+
 
 // DASHBOARD
 app.get('/', (req, res) => {
@@ -135,10 +152,44 @@ ${aiReply ? `🤖 *AI Response*: \n${aiReply}` : (isAIEnabled ? '🤖 *AI status
 ━━━━━━━━━━━━━━━━━━━━━
 _Reply to this message to continue the chat._`;
 
+    // ADDED: Store in history
+    history.addMessage(sessionId, { text, sender: 'user', timestamp: Date.now() });
+    if (aiReply) {
+        history.addMessage(sessionId, { text: aiReply, sender: 'ai', timestamp: Date.now() });
+    }
+
     await manager.broadcastToAdmins(adminLog);
 
     res.json({ success: true, aiReply });
 });
+
+// GET Chat History
+app.get('/chat/history/:sessionId', (req, res) => {
+    const messages = history.getHistory(req.params.sessionId);
+    res.json({ messages });
+});
+
+// CLOSE Chat
+app.post('/chat/close', async (req, res) => {
+    const { sessionId, userName } = req.body;
+    if (!sessionId) return res.status(400).json({ error: 'Missing sessionId' });
+
+    console.log(`[Chat Closed] [${sessionId}] from ${userName || 'Anonymous'}`);
+
+    const adminLog = `🚫 *ATLAS URBAN CRAFT - Chat Closed*
+━━━━━━━━━━━━━━━━━━━━━
+👤 *Client*: ${userName || 'Unknown'}
+🆔 *Session*: ${sessionId}
+━━━━━━━━━━━━━━━━━━━━━
+_The client has closed the conversation._`;
+
+    await manager.broadcastToAdmins(adminLog);
+    history.clearHistory(sessionId); // Optional: clear from history if they closed it? Or keep it?
+    // Let's keep it in case they come back, but tell the admin it closed.
+
+    res.json({ success: true });
+});
+
 
 // Contact Form Relay
 app.post('/contact/send', async (req, res) => {
@@ -166,9 +217,21 @@ _Reply directly via email to the client._`;
 
 io.on('connection', (socket) => {
     socket.on('register_session', (sessionId) => {
-        if (sessionId) socket.join(sessionId);
+        if (sessionId) {
+            socket.join(sessionId);
+            // Send existing history
+            const messages = history.getHistory(sessionId);
+            socket.emit('chat_history', messages);
+        }
+    });
+
+    // In case they want to send via socket
+    socket.on('send_message', (data) => {
+        // We handle it via HTTP POST /chat/send usually, but if they use socket:
+        // history.addMessage(data.sessionId, { text: data.text, sender: 'user', timestamp: Date.now() });
     });
 });
+
 
 const PORT = process.env.PORT || 3001;
 server.listen(PORT, async () => {

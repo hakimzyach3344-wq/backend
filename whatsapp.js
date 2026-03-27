@@ -5,7 +5,7 @@ const path = require('path');
 
 const getAdminNumber = () => process.env.ADMIN_WHATSAPP_NUMBER;
 
-async function setupWhatsApp(io, ai, authPath, onQRUpdate) {
+async function setupWhatsApp(io, ai, authPath, onQRUpdate, history) {
     const { state, saveCreds } = await useMultiFileAuthState(authPath);
     const logger = pino({ level: 'error' });
 
@@ -98,11 +98,15 @@ async function setupWhatsApp(io, ai, authPath, onQRUpdate) {
 
             if (sessionId && replyText) {
                 console.log(`[WA Relayer] Relaying to [${sessionId}]: ${replyText.substring(0, 30)}`);
-                io.to(sessionId).emit('receive_message', {
+
+                // ADDED: Store in history first
+                const msgData = history.addMessage(sessionId, {
                     text: replyText,
                     sender: 'admin',
                     timestamp: Date.now()
                 });
+
+                io.to(sessionId).emit('receive_message', msgData);
             } else if (!textMsg.includes('ATLAS URBAN CRAFT')) {
                 console.log(`[WA Relayer] No session ID found. Quoted: ${!!quotedText}`);
                 if (quotedText) {

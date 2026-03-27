@@ -3,9 +3,10 @@ const fs = require('fs');
 const path = require('path');
 
 class SessionManager {
-    constructor(io, ai) {
+    constructor(io, ai, history) {
         this.io = io;
         this.ai = ai;
+        this.history = history;
         this.sessions = new Map();
 
         // Use WA_AUTH_PATH from env, or default to local 'auth' folder
@@ -39,7 +40,8 @@ class SessionManager {
         const wa = await setupWhatsApp(this.io, this.ai, sessionAuthPath, (qr) => {
             const sess = this.sessions.get(sessionId);
             if (sess) sess.currentQR = qr;
-        });
+        }, this.history);
+
 
         this.sessions.set(sessionId, {
             id: sessionId,
